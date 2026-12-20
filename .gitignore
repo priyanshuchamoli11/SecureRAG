@@ -7,6 +7,12 @@
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local uploads / temp data
+uploads/
 
 # Frontend
 node_modules/
