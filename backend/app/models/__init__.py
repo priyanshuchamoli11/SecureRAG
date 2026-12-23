@@ -1,14 +1,18 @@
 from app.models.audit_log import AuditLog
+from app.models.document import Document, DocumentChunk, DocumentPermission
 from app.models.organization import Organization
-from app.models.role import Permission, Role, role_permissions, user_roles
+from app.models.role import Permission, Role, UserRole, role_permissions
 from app.models.user import User
 
 __all__ = [
     "AuditLog",
+    "Document",
+    "DocumentChunk",
+    "DocumentPermission",
     "Organization",
     "Permission",
     "Role",
     "User",
+    "UserRole",
     "role_permissions",
-    "user_roles",
 ]

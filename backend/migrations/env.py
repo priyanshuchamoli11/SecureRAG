@@ -21,8 +21,9 @@ target_metadata = Base.metadata
 
 
 def get_database_url() -> str:
-    # Read directly from Settings rather than configparser to avoid '%' interpolation issues.
-    return get_settings().database_url
+    # Read MIGRATION_DATABASE_URL (or DATABASE_URL fallback) directly from Settings
+    # rather than configparser to avoid '%' interpolation issues.
+    return get_settings().effective_migration_database_url
 
 
 def run_migrations_offline() -> None:

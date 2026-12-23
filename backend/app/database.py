@@ -1,5 +1,6 @@
 from collections.abc import Generator
 import logging
+import uuid
 
 from sqlalchemy import MetaData, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,6 +18,8 @@ NAMING_CONVENTION = {
     "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
     "pk": "pk_%(table_name)s",
 }
+
+TENANT_SETTING_NAME = "app.current_org_id"
 
 
 class Base(DeclarativeBase):
@@ -39,6 +42,26 @@ SessionLocal = sessionmaker(
     bind=engine,
     class_=Session,
 )
+
+
+def set_tenant_context(db: Session, organization_id: uuid.UUID) -> None:
+    """Bind the current PostgreSQL transaction to a single tenant organization ID.
+
+    Uses ``set_config(..., is_local=true)`` so tenant context is automatically cleared
+    when the transaction ends and can never leak across pooled connections.
+    """
+    db.execute(
+        text("SELECT set_config(:key, :val, true)"),
+        {"key": TENANT_SETTING_NAME, "val": str(organization_id)},
+    )
+
+
+def clear_tenant_context(db: Session) -> None:
+    """Clear the transaction-local tenant context so RLS fails closed (0 rows)."""
+    db.execute(
+        text("SELECT set_config(:key, '', true)"),
+        {"key": TENANT_SETTING_NAME},
+    )
 
 
 def get_db() -> Generator[Session, None, None]:

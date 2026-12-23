@@ -79,3 +79,23 @@ def test_settings_rejects_short_jwt_secret() -> None:
             database_url="postgresql+psycopg://user:pass@localhost:5432/securerag",
             jwt_secret_key="too-short",
         )
+
+
+def test_settings_effective_migration_url_fallback() -> None:
+    base = Settings(
+        _env_file=None,
+        database_url="postgresql+psycopg://app:pass@localhost:5433/securerag",
+        jwt_secret_key=TEST_JWT_SECRET,
+    )
+    assert base.effective_migration_database_url == base.database_url
+
+    with_mig = Settings(
+        _env_file=None,
+        database_url="postgresql+psycopg://app:pass@localhost:5433/securerag",
+        migration_database_url="postgresql+psycopg://admin:pass@localhost:5433/securerag",
+        jwt_secret_key=TEST_JWT_SECRET,
+    )
+    assert (
+        with_mig.effective_migration_database_url
+        == "postgresql+psycopg://admin:pass@localhost:5433/securerag"
+    )

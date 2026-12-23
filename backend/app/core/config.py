@@ -3,12 +3,21 @@ import json
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ENV_FILE = BACKEND_DIR / ".env"
 ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
+
+
+def _validate_postgres_url(value: str, field_name: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} must not be empty.")
+    if not cleaned.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
+        raise ValueError(f"{field_name} must use a PostgreSQL scheme.")
+    return cleaned
 
 
 class Settings(BaseSettings):
@@ -22,11 +31,14 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "SecureRAG API"
-    app_version: str = "0.1.0"
+    app_version: str = "0.3.0"
     environment: str = "development"
     debug: bool = False
 
+    # Runtime database connection (use a non-superuser role without BYPASSRLS for RLS enforcement).
     database_url: str
+    # Optional privileged database URL used by Alembic migrations and role provisioning.
+    migration_database_url: str | None = None
     db_connect_timeout: int = 5
 
     jwt_secret_key: str
@@ -36,15 +48,26 @@ class Settings(BaseSettings):
     # Allow either a JSON array (e.g. '["http://localhost:3000"]') or comma-separated origins.
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
+    # Document upload & chunking settings (Phase 3).
+    upload_dir: str = "uploads"
+    max_upload_size_mb: int = 10
+    chunk_size_chars: int = 1000
+    chunk_overlap_chars: int = 200
+
     @field_validator("database_url")
     @classmethod
     def validate_database_url(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("DATABASE_URL must not be empty.")
-        if not cleaned.startswith(("postgresql://", "postgresql+psycopg://", "postgres://")):
-            raise ValueError("DATABASE_URL must use a PostgreSQL scheme.")
-        return cleaned
+        return _validate_postgres_url(value, "DATABASE_URL")
+
+    @field_validator("migration_database_url")
+    @classmethod
+    def validate_migration_database_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        return _validate_postgres_url(stripped, "MIGRATION_DATABASE_URL")
 
     @field_validator("db_connect_timeout")
     @classmethod
@@ -92,6 +115,48 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [str(origin).strip() for origin in value if str(origin).strip()]
         raise ValueError("CORS_ORIGINS must be a list or comma-separated string.")
+
+    @field_validator("max_upload_size_mb")
+    @classmethod
+    def validate_max_upload_size_mb(cls, value: int) -> int:
+        if value < 1 or value > 50:
+            raise ValueError("MAX_UPLOAD_SIZE_MB must be between 1 and 50.")
+        return value
+
+    @field_validator("chunk_size_chars")
+    @classmethod
+    def validate_chunk_size_chars(cls, value: int) -> int:
+        if value < 200 or value > 4000:
+            raise ValueError("CHUNK_SIZE_CHARS must be between 200 and 4000.")
+        return value
+
+    @field_validator("chunk_overlap_chars")
+    @classmethod
+    def validate_chunk_overlap_chars(cls, value: int) -> int:
+        if value < 0 or value > 1000:
+            raise ValueError("CHUNK_OVERLAP_CHARS must be between 0 and 1000.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_chunk_overlap_less_than_size(self) -> "Settings":
+        if self.chunk_overlap_chars >= self.chunk_size_chars:
+            raise ValueError("CHUNK_OVERLAP_CHARS must be smaller than CHUNK_SIZE_CHARS.")
+        return self
+
+    @property
+    def effective_migration_database_url(self) -> str:
+        """Return MIGRATION_DATABASE_URL if configured, otherwise DATABASE_URL."""
+        return self.migration_database_url or self.database_url
+
+    @property
+    def resolved_upload_dir(self) -> Path:
+        """Return absolute path to the upload storage directory."""
+        path = Path(self.upload_dir)
+        return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
+
+    @property
+    def max_upload_size_bytes(self) -> int:
+        return self.max_upload_size_mb * 1024 * 1024
 
 
 @lru_cache

@@ -1,10 +1,10 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import uuid
 
 from fastapi.testclient import TestClient
 import jwt
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import create_engine, delete, select
 
 from app.core.config import get_settings
 from app.core.security import (
@@ -14,7 +14,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.database import SessionLocal
+from app.database import SessionLocal, set_tenant_context
 from app.main import app
 from app.models.audit_log import AuditLog
 from app.models.organization import Organization
@@ -23,20 +23,31 @@ from app.models.user import User
 client = TestClient(app, raise_server_exceptions=False)
 
 
+def _admin_engine():
+    return create_engine(get_settings().effective_migration_database_url, pool_pre_ping=True)
+
+
 @pytest.fixture
 def cleanup_test_orgs():
     created_slugs: list[str] = []
     yield created_slugs
     if not created_slugs:
         return
-    with SessionLocal() as db:
-        org_ids = list(
-            db.execute(select(Organization.id).where(Organization.slug.in_(created_slugs))).scalars().all()
-        )
-        if org_ids:
-            db.execute(delete(AuditLog).where(AuditLog.organization_id.in_(org_ids)))
-            db.execute(delete(Organization).where(Organization.id.in_(org_ids)))
-        db.commit()
+    eng = _admin_engine()
+    try:
+        with eng.begin() as conn:
+            org_ids = list(
+                conn.execute(
+                    select(Organization.id).where(Organization.slug.in_(created_slugs))
+                )
+                .scalars()
+                .all()
+            )
+            if org_ids:
+                conn.execute(delete(AuditLog).where(AuditLog.organization_id.in_(org_ids)))
+                conn.execute(delete(Organization).where(Organization.id.in_(org_ids)))
+    finally:
+        eng.dispose()
 
 
 def _unique(prefix: str) -> str:
@@ -121,7 +132,9 @@ def test_register_organization_creates_roles_hashed_password_and_audit(cleanup_t
     assert dup_email.status_code == 409
 
     # Verify DB stores Argon2 hash, all 4 default roles exist, and audit log omits secrets.
+    org_id = uuid.UUID(data["organization"]["id"])
     with SessionLocal() as db:
+        set_tenant_context(db, org_id)
         user = db.execute(select(User).where(User.email == email)).scalar_one()
         assert user.hashed_password.startswith("$argon2id$")
         assert user.hashed_password != password
@@ -147,8 +160,10 @@ def test_login_and_me_flow_with_audit_logging(cleanup_test_orgs: list[str]) -> N
     password = "BossPassword123!"
     cleanup_test_orgs.append(slug)
 
+    test_started_at = datetime.now(timezone.utc)
     reg_resp = _register_org(slug, email, password)
     assert reg_resp.status_code == 201
+    org_id = uuid.UUID(reg_resp.json()["organization"]["id"])
 
     # Case-insensitive email login succeeds.
     login_resp = client.post(
@@ -186,20 +201,27 @@ def test_login_and_me_flow_with_audit_logging(cleanup_test_orgs: list[str]) -> N
     )
 
     with SessionLocal() as db:
+        set_tenant_context(db, org_id)
         org = db.execute(select(Organization).where(Organization.slug == slug)).scalar_one()
         actions = list(
             db.execute(select(AuditLog.action).where(AuditLog.organization_id == org.id)).scalars().all()
         )
         assert "auth.login_success" in actions
         assert "auth.login_failure" in actions
-        # Clean up the unknown-email failure audit row created by this test.
-        db.execute(
-            delete(AuditLog).where(
-                AuditLog.organization_id.is_(None),
-                AuditLog.action == "auth.login_failure",
+
+    # Clean up only the unknown-email failure audit row created during this test.
+    eng = _admin_engine()
+    try:
+        with eng.begin() as conn:
+            conn.execute(
+                delete(AuditLog).where(
+                    AuditLog.organization_id.is_(None),
+                    AuditLog.action == "auth.login_failure",
+                    AuditLog.created_at >= test_started_at,
+                )
             )
-        )
-        db.commit()
+    finally:
+        eng.dispose()
 
 
 def test_register_user_enforces_admin_and_ignores_client_org_or_role(

@@ -6,7 +6,12 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.database import check_database_connection
+from app.routers.audit_logs import router as audit_logs_router
 from app.routers.auth import router as auth_router
+from app.routers.documents import router as documents_router
+from app.routers.organization import router as organization_router
+from app.routers.roles import router as roles_router
+from app.routers.users import router as users_router
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -26,6 +31,11 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(organization_router)
+app.include_router(users_router)
+app.include_router(roles_router)
+app.include_router(documents_router)
+app.include_router(audit_logs_router)
 
 
 @app.exception_handler(Exception)

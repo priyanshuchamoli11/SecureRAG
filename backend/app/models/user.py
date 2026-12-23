@@ -1,18 +1,21 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
-from app.models.role import user_roles
+from app.models.role import UserRole
 
 
 class User(Base):
     """Authenticated user belonging to exactly one tenant organization."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_users_id_organization_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -39,9 +42,19 @@ class User(Base):
     )
 
     organization: Mapped["Organization"] = relationship(back_populates="users")
+    user_role_links: Mapped[list["UserRole"]] = relationship(
+        "UserRole",
+        primaryjoin="and_(User.id == UserRole.user_id, User.organization_id == UserRole.organization_id)",
+        foreign_keys="[UserRole.user_id, UserRole.organization_id]",
+        cascade="all, delete-orphan",
+        overlaps="user_role_links,roles,users",
+    )
     roles: Mapped[list["Role"]] = relationship(
-        secondary=user_roles,
-        back_populates="users",
+        secondary="user_roles",
+        primaryjoin="and_(User.id == UserRole.user_id, User.organization_id == UserRole.organization_id)",
+        secondaryjoin="and_(Role.id == UserRole.role_id, Role.organization_id == UserRole.organization_id)",
+        viewonly=True,
+        overlaps="user_role_links,users",
     )
 
     @property

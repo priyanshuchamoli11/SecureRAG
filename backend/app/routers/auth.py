@@ -6,6 +6,7 @@ from app.core.security import create_access_token
 from app.database import get_db
 from app.models.organization import Organization
 from app.models.user import User
+from app.routers.helpers import client_ip, to_user_response, user_agent
 from app.schemas.auth import (
     AuthUserResponse,
     LoginRequest,
@@ -26,27 +27,6 @@ from app.services.auth_service import (
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
 
-def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
-
-
-def _user_agent(request: Request) -> str | None:
-    return request.headers.get("user-agent")
-
-
-def _to_user_response(user: User) -> UserResponse:
-    return UserResponse(
-        id=user.id,
-        organization_id=user.organization_id,
-        email=user.email,
-        full_name=user.full_name,
-        is_active=user.is_active,
-        roles=sorted(role.name for role in user.roles),
-        permissions=sorted(user.permission_codes),
-        created_at=user.created_at,
-    )
-
-
 def _to_token_response(organization: Organization, user: User) -> TokenResponse:
     access_token, expires_in = create_access_token(
         user_id=user.id,
@@ -55,7 +35,7 @@ def _to_token_response(organization: Organization, user: User) -> TokenResponse:
     return TokenResponse(
         access_token=access_token,
         expires_in=expires_in,
-        user=_to_user_response(user),
+        user=to_user_response(user),
         organization=OrganizationResponse.model_validate(organization),
     )
 
@@ -75,8 +55,8 @@ def register_org_endpoint(
         organization, admin_user = register_organization(
             db,
             payload,
-            ip_address=_client_ip(request),
-            user_agent=_user_agent(request),
+            ip_address=client_ip(request),
+            user_agent=user_agent(request),
         )
     except ConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -101,13 +81,13 @@ def register_user_endpoint(
             db,
             payload,
             actor=current_user,
-            ip_address=_client_ip(request),
-            user_agent=_user_agent(request),
+            ip_address=client_ip(request),
+            user_agent=user_agent(request),
         )
     except ConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    return _to_user_response(new_user)
+    return to_user_response(new_user)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -121,8 +101,8 @@ def login_endpoint(
         user = authenticate_user(
             db,
             payload,
-            ip_address=_client_ip(request),
-            user_agent=_user_agent(request),
+            ip_address=client_ip(request),
+            user_agent=user_agent(request),
         )
     except AuthenticationError as exc:
         raise HTTPException(
@@ -138,6 +118,6 @@ def login_endpoint(
 def me_endpoint(current_user: User = Depends(get_current_user)) -> AuthUserResponse:
     """Return the authenticated user's profile, organization, roles, and permissions."""
     return AuthUserResponse(
-        user=_to_user_response(current_user),
+        user=to_user_response(current_user),
         organization=OrganizationResponse.model_validate(current_user.organization),
     )
