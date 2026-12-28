@@ -164,7 +164,15 @@ def test_upload_validation_rejects_bad_files(cleanup_orgs: list[str]) -> None:
     assert r5.status_code == 413
 
 
-def test_pdf_upload_extraction_chunking_rls_and_cleanup(cleanup_orgs: list[str]) -> None:
+def test_pdf_upload_extraction_chunking_rls_and_cleanup(
+    cleanup_orgs: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dim = get_settings().embedding_dimension
+    monkeypatch.setattr(
+        "app.services.document_service.generate_embeddings",
+        lambda texts: [[1.0] + [0.0] * (dim - 1) for _ in texts],
+    )
     slug_a = _unique("pdf-a")
     slug_b = _unique("pdf-b")
     cleanup_orgs.extend([slug_a, slug_b])

@@ -15,6 +15,7 @@ from app.schemas.document import (
     DocumentUpdateRequest,
 )
 from app.services.audit_service import record_audit_event
+from app.services.embedding_service import generate_embeddings
 from app.services.errors import NotFoundError, ValidationDomainError
 from app.services.pdf_processor import (
     chunk_pages,
@@ -28,7 +29,7 @@ from app.services.storage_service import (
 )
 
 
-def _authorized_read_filter(actor: User):
+def authorized_read_filter(actor: User):
     """Build SQL-level authorization predicate for reading documents in the actor's org.
 
     Never fetch unauthorized documents into Python to filter them later.
@@ -157,7 +158,7 @@ def list_authorized_documents(db: Session, *, actor: User) -> list[Document]:
     set_tenant_context(db, actor.organization_id)
     stmt = (
         select(Document)
-        .where(_authorized_read_filter(actor))
+        .where(authorized_read_filter(actor))
         .order_by(Document.created_at.desc())
     )
     return list(db.execute(stmt).scalars().all())
@@ -174,7 +175,7 @@ def get_authorized_document(
     set_tenant_context(db, actor.organization_id)
     stmt = select(Document).where(
         Document.id == document_id,
-        _authorized_read_filter(actor),
+        authorized_read_filter(actor),
     )
     document = db.execute(stmt).scalar_one_or_none()
     if document is None:
@@ -325,6 +326,12 @@ def upload_and_process_pdf(
     if not chunks:
         raise ValidationDomainError("Could not extract any text chunks from the PDF.")
 
+    # Compute embeddings BEFORE touching disk or starting the DB transaction so any
+    # model failure leaves zero orphaned files or partial records.
+    vectors = generate_embeddings([chunk.content for chunk in chunks])
+    if len(vectors) != len(chunks):
+        raise RuntimeError("Embedding count does not match extracted chunk count.")
+
     safe_filename = sanitize_display_filename(filename)
     display_title = (title or safe_filename.rsplit(".", 1)[0]).strip()
     if len(display_title) < 2:
@@ -375,8 +382,10 @@ def upload_and_process_pdf(
                     page_number=chunk.page_number,
                     content=chunk.content,
                     char_count=chunk.char_count,
+                    embedding=vector,
+                    embedding_model=settings.embedding_model_name,
                 )
-                for chunk in chunks
+                for chunk, vector in zip(chunks, vectors, strict=True)
             ]
         )
 
@@ -395,6 +404,8 @@ def upload_and_process_pdf(
                 "access_scope": access_scope,
                 "page_count": page_count,
                 "chunk_count": len(chunks),
+                "embedded_count": len(vectors),
+                "embedding_model": settings.embedding_model_name,
                 "file_size_bytes": len(data),
             },
         )
@@ -422,7 +433,7 @@ def list_document_chunks(
     authorized_doc = db.execute(
         select(Document.id).where(
             Document.id == document_id,
-            _authorized_read_filter(actor),
+            authorized_read_filter(actor),
         )
     ).scalar_one_or_none()
     if authorized_doc is None:
@@ -440,6 +451,34 @@ def list_document_chunks(
         .scalars()
         .all()
     )
+
+
+def backfill_missing_embeddings(db: Session, *, organization_id: uuid.UUID) -> int:
+    """Generate and persist embeddings for any chunks in an organization missing vectors."""
+    settings = get_settings()
+    set_tenant_context(db, organization_id)
+    pending = list(
+        db.execute(
+            select(DocumentChunk)
+            .where(
+                DocumentChunk.organization_id == organization_id,
+                DocumentChunk.embedding.is_(None),
+            )
+            .order_by(DocumentChunk.document_id.asc(), DocumentChunk.chunk_index.asc())
+        )
+        .scalars()
+        .all()
+    )
+    if not pending:
+        return 0
+
+    vectors = generate_embeddings([chunk.content for chunk in pending])
+    for chunk, vector in zip(pending, vectors, strict=True):
+        chunk.embedding = vector
+        chunk.embedding_model = settings.embedding_model_name
+
+    db.commit()
+    return len(pending)
 
 
 def list_document_permissions(

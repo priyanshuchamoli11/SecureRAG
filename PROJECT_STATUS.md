@@ -1,7 +1,7 @@
 # SecureRAG – Project Status
 
 ## Current Status
-Phases 1, 2, and 3 complete and verified (PDF upload, PyMuPDF text extraction, overlapping page-cited chunking, `document_chunks` with forced RLS, 22/22 tests passing). Ready for Phase 4.
+Phases 1, 2, 3, and 4 implemented; 24/24 backend tests (0 warnings) pass against live PostgreSQL 18.7 + `pgvector` as `securerag_app`. Live local Windows `sentence-transformers` inference is blocked by a Windows Application Control policy on `torch._C` / `regex._regex` DLLs (see Known Issues).
 
 ## Project Information
 - Project: SecureRAG
@@ -44,11 +44,17 @@ Phases 1, 2, and 3 complete and verified (PDF upload, PyMuPDF text extraction, o
 - [x] Add `POST /api/v1/documents/upload` and `GET /api/v1/documents/{id}/chunks` (SQL-enforced authorization + RLS) plus disk cleanup on delete
 - [x] Add Phase 3 test suite (`backend/tests/test_documents_processing.py`, total **22/22 tests passing**)
 
-## Pending Tasks (Aligned with AGENTS.md)
-
 ### Phase 4 – Embeddings and Vector Database
-- [ ] Embedding generation (Sentence Transformers)
-- [ ] `pgvector` chunk embedding column and vector index (with tenant RLS)
+- [x] Install `pgvector==0.5.1` and `sentence-transformers==6.3.0` (`torch==2.16.0`, `httpx2==2.18.3`) and update `backend/requirements.txt`
+- [x] Add embedding config (`EMBEDDING_MODEL_NAME`, `EMBEDDING_DIMENSION=384`, `EMBEDDING_BATCH_SIZE=32`) in `config.py` and `.env.example`
+- [x] Add lazy thread-safe Sentence Transformers service (`backend/app/services/embedding_service.py`) with normalized vectors & dimension checks
+- [x] Add `embedding` (`vector(384)`) and `embedding_model` columns + HNSW cosine index (`ix_document_chunks_embedding_hnsw`) via Alembic migration `d4a8f1c9e203`
+- [x] Wire embeddings into `POST /api/v1/documents/upload` (computed before disk/DB writes) and add backfill helper (`backend/scripts/backfill_embeddings.py`)
+- [x] Add single-query SQL + RLS permission-aware vector search (`backend/app/services/retrieval_service.py`, `POST /api/v1/documents/search`) with sanitized `document.search` audit logging
+- [x] Add Phase 4 vector/permission/RLS test suite (`backend/tests/test_embeddings_vector.py`, total **24/24 tests passing, 0 warnings**)
+- [ ] Run live `sentence-transformers/all-MiniLM-L6-v2` inference (blocked locally by Windows Application Control policy on `torch._C` & `regex._regex`; recommended to run backend in Docker/Linux)
+
+## Pending Tasks (Aligned with AGENTS.md)
 
 ### Phase 5 – Permission-Aware RAG Pipeline
 - [ ] Semantic search with DB-enforced organization and document permission filtering
@@ -69,26 +75,22 @@ Phases 1, 2, and 3 complete and verified (PDF upload, PyMuPDF text extraction, o
 - [ ] Cloud deployment (Vercel + Render)
 
 ## Known Issues / Limitations
-- **Test client warning:** `starlette.testclient` emits a deprecation warning suggesting `httpx2` instead of `httpx` (tests still pass 22/22).
+- **Windows Application Control blocking native ML DLLs:** On this Windows host, `import torch` (`torch._C`) and `import regex` (`regex._regex`) fail with `ImportError: DLL load failed ... An Application Control policy has blocked this file.` As a result, live local `all-MiniLM-L6-v2` inference could not be executed directly in the Windows `.venv` (though `pgvector`, HNSW indexing, and all 24/24 tests pass using deterministic 384-d unit vectors). Recommended fix: run the FastAPI backend inside a Linux Docker container (`Dockerfile` + `docker-compose.yml`), which also matches Render deployment.
+- **Test client warning resolved:** Installing `httpx2` eliminated the prior `StarletteDeprecationWarning` (24/24 tests pass with 0 warnings).
 - **Rate limiting & token revocation:** Login rate limiting and server-side JWT revocation/refresh tokens are not yet implemented.
 - **Scanned PDFs (OCR):** Image-only PDFs with no extractable text are rejected cleanly with `400`; OCR is not yet supported.
 - **Local file storage:** Uploaded PDFs are stored on local disk under `backend/uploads/<org_id>/<doc_id>.pdf`; evaluate object storage (S3/R2) for production deployments.
-- **Embeddings not yet generated:** `document_chunks` stores extracted text and page metadata only; Sentence Transformers embeddings and `pgvector` similarity search arrive in Phase 4.
 - **Migration role requirement:** Because tenant tables use `FORCE ROW LEVEL SECURITY`, the migration owner role (owner of the `SECURITY DEFINER` bootstrap helpers) must be a superuser or hold `BYPASSRLS`.
-- **Python 3.14.5 wheel compatibility:** `pymupdf==2.3` installed cleanly; verify wheels before adding `sentence-transformers`, `torch`, and `pgvector` in Phase 4.
 - **Frontend token storage:** Access tokens are stored in `localStorage` for local development; evaluate migrating to `HttpOnly`, `Secure`, `SameSite` cookies in Phase 7.
 - **Browser E2E check not run:** Interactive browser testing against running frontend + backend servers has not yet been executed.
 - **Local service note:** A separate native Windows `postgresql-x64-18` service runs on port `5432`; SecureRAG uses Docker container `securerag-db` mapped to port `5433`.
 
 ## Current Development Phase
-Phase 3 – Document Upload and Processing (**complete**).
+Phase 4 – Embeddings and Vector Database (implemented & DB/API tests passing; live model execution pending Linux Docker container or host policy resolution).
 
 ## Next Task
-Start **Phase 4 – Embeddings and Vector Database**:
-- Verify `sentence-transformers` and `pgvector` Python package compatibility on Python 3.14.5.
-- Add `embedding` vector column (`pgvector`) + index to `document_chunks` via Alembic migration.
-- Generate and store embeddings on PDF upload (and backfill helper for existing chunks).
-- Verify tenant-isolated vector similarity search under forced RLS.
+1. Decide how to run live `all-MiniLM-L6-v2` embeddings locally (recommended: containerize the FastAPI backend in Docker/Linux so PyTorch runs cleanly without Windows Application Control blocking DLLs).
+2. Start **Phase 5 – Permission-Aware RAG Pipeline** (`chat_sessions`/`chat_messages` models, Gemini API integration built on `search_authorized_chunks()`, cited answers, and chat audit logging).
 
 ## Important Notes
 - Follow AGENTS.md instructions.

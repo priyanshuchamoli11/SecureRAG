@@ -66,12 +66,46 @@ class DocumentChunkResponse(BaseModel):
     page_number: int
     content: str
     char_count: int
+    embedding_model: str | None = None
+    has_embedding: bool = False
     created_at: datetime
 
 
 class DocumentUploadResponse(BaseModel):
     document: DocumentResponse
     chunk_count: int
+    embedded_count: int = 0
+
+
+class DocumentSearchRequest(BaseModel):
+    query: str = Field(..., min_length=2, max_length=2000)
+    top_k: int = Field(default=5, ge=1, le=20)
+    document_id: uuid.UUID | None = None
+    min_similarity: float | None = Field(default=None, ge=-1.0, le=1.0)
+
+    @field_validator("query")
+    @classmethod
+    def strip_query(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Query must contain at least 2 non-whitespace characters.")
+        return cleaned
+
+
+class DocumentSearchResult(BaseModel):
+    chunk_id: uuid.UUID
+    document_id: uuid.UUID
+    document_title: str
+    filename: str
+    chunk_index: int
+    page_number: int
+    content: str
+    similarity: float
+
+
+class DocumentSearchResponse(BaseModel):
+    results: list[DocumentSearchResult]
+    result_count: int
 
 
 class DocumentPermissionEntry(BaseModel):

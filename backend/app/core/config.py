@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "SecureRAG API"
-    app_version: str = "0.3.0"
+    app_version: str = "0.4.0"
     environment: str = "development"
     debug: bool = False
 
@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 10
     chunk_size_chars: int = 1000
     chunk_overlap_chars: int = 200
+
+    # Embedding & vector search settings (Phase 4).
+    embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_dimension: int = 384
+    embedding_batch_size: int = 32
 
     @field_validator("database_url")
     @classmethod
@@ -135,6 +140,28 @@ class Settings(BaseSettings):
     def validate_chunk_overlap_chars(cls, value: int) -> int:
         if value < 0 or value > 1000:
             raise ValueError("CHUNK_OVERLAP_CHARS must be between 0 and 1000.")
+        return value
+
+    @field_validator("embedding_model_name")
+    @classmethod
+    def validate_embedding_model_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("EMBEDDING_MODEL_NAME must not be empty.")
+        return cleaned
+
+    @field_validator("embedding_dimension")
+    @classmethod
+    def validate_embedding_dimension(cls, value: int) -> int:
+        if value < 64 or value > 4096:
+            raise ValueError("EMBEDDING_DIMENSION must be between 64 and 4096.")
+        return value
+
+    @field_validator("embedding_batch_size")
+    @classmethod
+    def validate_embedding_batch_size(cls, value: int) -> int:
+        if value < 1 or value > 256:
+            raise ValueError("EMBEDDING_BATCH_SIZE must be between 1 and 256.")
         return value
 
     @model_validator(mode="after")

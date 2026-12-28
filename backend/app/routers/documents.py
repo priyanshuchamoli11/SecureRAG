@@ -15,6 +15,9 @@ from app.schemas.document import (
     DocumentPermissionResponse,
     DocumentPermissionsUpdateRequest,
     DocumentResponse,
+    DocumentSearchRequest,
+    DocumentSearchResponse,
+    DocumentSearchResult,
     DocumentUpdateRequest,
     DocumentUploadResponse,
 )
@@ -30,6 +33,7 @@ from app.services.document_service import (
     upload_and_process_pdf,
 )
 from app.services.errors import NotFoundError, ValidationDomainError
+from app.services.retrieval_service import search_authorized_chunks
 
 router = APIRouter(prefix="/api/v1/documents", tags=["Documents"])
 
@@ -107,7 +111,42 @@ async def upload_document_endpoint(
     return DocumentUploadResponse(
         document=DocumentResponse.model_validate(doc),
         chunk_count=chunk_count,
+        embedded_count=chunk_count,
     )
+
+
+@router.post("/search", response_model=DocumentSearchResponse)
+def search_documents_endpoint(
+    payload: DocumentSearchRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("documents:read")),
+    db: Session = Depends(get_db),
+) -> DocumentSearchResponse:
+    """Semantic vector search strictly scoped by tenant RLS and document permissions."""
+    hits = search_authorized_chunks(
+        db,
+        query=payload.query,
+        actor=current_user,
+        top_k=payload.top_k,
+        document_id=payload.document_id,
+        min_similarity=payload.min_similarity,
+        ip_address=client_ip(request),
+        user_agent=user_agent(request),
+    )
+    items = [
+        DocumentSearchResult(
+            chunk_id=hit.chunk_id,
+            document_id=hit.document_id,
+            document_title=hit.document_title,
+            filename=hit.filename,
+            chunk_index=hit.chunk_index,
+            page_number=hit.page_number,
+            content=hit.content,
+            similarity=hit.similarity,
+        )
+        for hit in hits
+    ]
+    return DocumentSearchResponse(results=items, result_count=len(items))
 
 
 @router.get("/{document_id}/chunks", response_model=list[DocumentChunkResponse])
@@ -121,7 +160,20 @@ def list_document_chunks_endpoint(
         chunks = list_document_chunks(db, document_id, actor=current_user)
     except NotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    return [DocumentChunkResponse.model_validate(c) for c in chunks]
+    return [
+        DocumentChunkResponse(
+            id=c.id,
+            document_id=c.document_id,
+            chunk_index=c.chunk_index,
+            page_number=c.page_number,
+            content=c.content,
+            char_count=c.char_count,
+            embedding_model=c.embedding_model,
+            has_embedding=c.embedding is not None,
+            created_at=c.created_at,
+        )
+        for c in chunks
+    ]
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)

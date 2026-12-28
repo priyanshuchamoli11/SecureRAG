@@ -1,6 +1,7 @@
 from datetime import datetime
 import uuid
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -113,10 +114,7 @@ class Document(Base):
 
 
 class DocumentChunk(Base):
-    """Extracted text chunk associated with a document and source page number.
-
-    Vector embedding column and HNSW index are added in Phase 4 (pgvector).
-    """
+    """Extracted text chunk with source page number and pgvector embedding."""
 
     __tablename__ = "document_chunks"
     __table_args__ = (
@@ -144,6 +142,8 @@ class DocumentChunk(Base):
     page_number: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     char_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(150), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
