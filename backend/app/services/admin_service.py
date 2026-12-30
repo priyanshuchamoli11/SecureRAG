@@ -112,6 +112,15 @@ def get_user(db: Session, *, organization_id: uuid.UUID, user_id: uuid.UUID) -> 
     return user
 
 
+def _lock_organization_for_admin_change(db: Session, organization_id: uuid.UUID) -> None:
+    """Serialize concurrent admin demotions/deactivations within the same organization."""
+    db.execute(
+        select(Organization.id)
+        .where(Organization.id == organization_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+
+
 def _count_active_org_admins(db: Session, organization_id: uuid.UUID) -> int:
     stmt = (
         select(func.count(func.distinct(User.id)))
@@ -148,6 +157,7 @@ def update_user(
         if user.id == actor.id and not payload.is_active:
             raise ValidationDomainError("You cannot deactivate your own account.")
         if not payload.is_active and any(r.name == "Organization Admin" for r in user.roles):
+            _lock_organization_for_admin_change(db, actor.organization_id)
             if _count_active_org_admins(db, actor.organization_id) <= 1:
                 raise ValidationDomainError("Cannot deactivate the last active Organization Admin.")
         user.is_active = payload.is_active
@@ -205,6 +215,7 @@ def replace_user_roles(
     had_admin = any(r.name == "Organization Admin" for r in user.roles)
     will_have_admin = any(r.name == "Organization Admin" for r in roles)
     if had_admin and not will_have_admin and user.is_active:
+        _lock_organization_for_admin_change(db, actor.organization_id)
         if _count_active_org_admins(db, actor.organization_id) <= 1:
             raise ValidationDomainError(
                 "Cannot remove Organization Admin role from the last active admin."

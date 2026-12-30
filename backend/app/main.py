@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.database import check_database_connection
 from app.routers.audit_logs import router as audit_logs_router
 from app.routers.auth import router as auth_router
+from app.routers.chat import router as chat_router
 from app.routers.documents import router as documents_router
 from app.routers.organization import router as organization_router
 from app.routers.roles import router as roles_router
@@ -36,6 +37,7 @@ app.include_router(users_router)
 app.include_router(roles_router)
 app.include_router(documents_router)
 app.include_router(audit_logs_router)
+app.include_router(chat_router)
 
 
 @app.exception_handler(Exception)

@@ -34,6 +34,7 @@ def search_authorized_chunks(
     min_similarity: float | None = None,
     ip_address: str | None = None,
     user_agent: str | None = None,
+    record_audit: bool = True,
 ) -> list[RetrievedChunk]:
     """Run tenant-isolated, permission-aware pgvector cosine similarity search.
 
@@ -96,17 +97,18 @@ def search_authorized_chunks(
         for row in rows
     ]
 
-    record_audit_event(
-        db,
-        action="document.search",
-        status="success",
-        organization_id=actor_org_id,
-        user_id=actor_id,
-        resource_type="document" if document_id else "document_chunk",
-        resource_id=str(document_id) if document_id else None,
-        ip_address=ip_address,
-        user_agent=user_agent,
-        details={"top_k": top_k, "result_count": len(results)},
-        commit=True,
-    )
+    if record_audit:
+        record_audit_event(
+            db,
+            action="document.search",
+            status="success",
+            organization_id=actor_org_id,
+            user_id=actor_id,
+            resource_type="document" if document_id else "document_chunk",
+            resource_id=str(document_id) if document_id else None,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            details={"top_k": top_k, "result_count": len(results)},
+            commit=True,
+        )
     return results

@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "SecureRAG API"
-    app_version: str = "0.4.0"
+    app_version: str = "0.5.0"
     environment: str = "development"
     debug: bool = False
 
@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
     embedding_dimension: int = 384
     embedding_batch_size: int = 32
+
+    # LLM / RAG settings (Phase 5).
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_timeout_seconds: float = 30.0
+    rag_top_k: int = 5
+    rag_max_context_chars: int = 12000
+    rag_min_similarity: float | None = None
 
     @field_validator("database_url")
     @classmethod
@@ -162,6 +170,52 @@ class Settings(BaseSettings):
     def validate_embedding_batch_size(cls, value: int) -> int:
         if value < 1 or value > 256:
             raise ValueError("EMBEDDING_BATCH_SIZE must be between 1 and 256.")
+        return value
+
+    @field_validator("gemini_api_key")
+    @classmethod
+    def normalize_gemini_api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("gemini_model")
+    @classmethod
+    def validate_gemini_model(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or "/" in cleaned or "?" in cleaned or "#" in cleaned:
+            raise ValueError("GEMINI_MODEL must be a valid model name.")
+        return cleaned
+
+    @field_validator("gemini_timeout_seconds")
+    @classmethod
+    def validate_gemini_timeout(cls, value: float) -> float:
+        if value < 1.0 or value > 120.0:
+            raise ValueError("GEMINI_TIMEOUT_SECONDS must be between 1 and 120.")
+        return value
+
+    @field_validator("rag_top_k")
+    @classmethod
+    def validate_rag_top_k(cls, value: int) -> int:
+        if value < 1 or value > 20:
+            raise ValueError("RAG_TOP_K must be between 1 and 20.")
+        return value
+
+    @field_validator("rag_max_context_chars")
+    @classmethod
+    def validate_rag_max_context_chars(cls, value: int) -> int:
+        if value < 1000 or value > 50000:
+            raise ValueError("RAG_MAX_CONTEXT_CHARS must be between 1000 and 50000.")
+        return value
+
+    @field_validator("rag_min_similarity")
+    @classmethod
+    def validate_rag_min_similarity(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        if value < -1.0 or value > 1.0:
+            raise ValueError("RAG_MIN_SIMILARITY must be between -1.0 and 1.0.")
         return value
 
     @model_validator(mode="after")

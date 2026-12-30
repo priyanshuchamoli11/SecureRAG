@@ -89,6 +89,99 @@ def cleanup_orgs():
         eng.dispose()
 
 
+def test_admin_lock_uses_select_for_update() -> None:
+    from sqlalchemy.dialects import postgresql
+    from app.services import admin_service
+
+    captured: list[str] = []
+
+    class FakeResult:
+        def scalar_one_or_none(self):
+            return uuid.uuid4()
+
+    class FakeDB:
+        def execute(self, stmt):
+            captured.append(str(stmt.compile(dialect=postgresql.dialect())))
+            return FakeResult()
+
+    admin_service._lock_organization_for_admin_change(FakeDB(), uuid.uuid4())
+    assert len(captured) == 1
+    assert "FOR UPDATE" in captured[0]
+    assert "organizations" in captured[0]
+
+
+def test_update_document_blocks_scope_escalation_without_manage_permissions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    from app.schemas.document import DocumentUpdateRequest
+    from app.services import document_service
+    from app.services.errors import ForbiddenError
+
+    org_id = uuid.uuid4()
+    doc = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=org_id,
+        title="Payroll",
+        access_scope="restricted",
+    )
+    owner = SimpleNamespace(id=uuid.uuid4(), organization_id=org_id, permission_codes={"documents:read", "documents:upload"})
+    admin = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=org_id,
+        permission_codes={"documents:read", "documents:upload", "documents:manage_permissions"},
+    )
+
+    class FakeResult:
+        def __init__(self, obj):
+            self._obj = obj
+
+        def scalar_one_or_none(self):
+            return self._obj
+
+        def scalar_one(self):
+            return self._obj
+
+    class FakeDB:
+        def execute(self, stmt):
+            return FakeResult(doc)
+
+        def commit(self):
+            pass
+
+    monkeypatch.setattr(document_service, "set_tenant_context", lambda db, oid: None)
+    monkeypatch.setattr(document_service, "_user_can_manage_document", lambda db, actor, d: True)
+    monkeypatch.setattr(document_service, "record_audit_event", lambda *args, **kwargs: None)
+
+    # Non-admin owner with can_manage=True CANNOT widen access_scope from restricted -> org.
+    with pytest.raises(ForbiddenError):
+        document_service.update_document(
+            FakeDB(),
+            doc.id,
+            DocumentUpdateRequest(access_scope="org"),
+            actor=owner,
+        )
+    assert doc.access_scope == "restricted"
+
+    # Non-admin owner CAN still rename title (and send unchanged access_scope).
+    updated = document_service.update_document(
+        FakeDB(),
+        doc.id,
+        DocumentUpdateRequest(title="Payroll Final", access_scope="restricted"),
+        actor=owner,
+    )
+    assert updated.title == "Payroll Final"
+
+    # Admin with documents:manage_permissions CAN change access_scope.
+    updated_admin = document_service.update_document(
+        FakeDB(),
+        doc.id,
+        DocumentUpdateRequest(access_scope="org"),
+        actor=admin,
+    )
+    assert updated_admin.access_scope == "org"
+
+
 def test_cross_tenant_api_isolation(cleanup_orgs: list[str]) -> None:
     slug_a = _unique("iso-a")
     slug_b = _unique("iso-b")

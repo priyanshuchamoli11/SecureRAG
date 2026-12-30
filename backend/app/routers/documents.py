@@ -32,7 +32,7 @@ from app.services.document_service import (
     update_document,
     upload_and_process_pdf,
 )
-from app.services.errors import NotFoundError, ValidationDomainError
+from app.services.errors import ForbiddenError, NotFoundError, ValidationDomainError
 from app.services.retrieval_service import search_authorized_chunks
 
 router = APIRouter(prefix="/api/v1/documents", tags=["Documents"])
@@ -217,6 +217,8 @@ def update_document_endpoint(
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return DocumentResponse.model_validate(doc)
 
 

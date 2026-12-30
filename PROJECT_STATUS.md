@@ -1,7 +1,7 @@
 # SecureRAG – Project Status
 
 ## Current Status
-Phases 1, 2, 3, and 4 implemented; 24/24 backend tests (0 warnings) pass against live PostgreSQL 18.7 + `pgvector` as `securerag_app`. Live local Windows `sentence-transformers` inference is blocked by a Windows Application Control policy on `torch._C` / `regex._regex` DLLs (see Known Issues).
+Phases 1–5 implemented & verified against live PostgreSQL 18.7 + `pgvector` as `securerag_app` (**31/31 tests passing, 0 warnings, 11/11 tenant tables forced RLS**). All 4 audit fixes resolved. Ready for Phase 6 (live Gemini API call still needs `GEMINI_API_KEY`; live local PyTorch embeddings blocked by Windows Application Control).
 
 ## Project Information
 - Project: SecureRAG
@@ -54,13 +54,18 @@ Phases 1, 2, 3, and 4 implemented; 24/24 backend tests (0 warnings) pass against
 - [x] Add Phase 4 vector/permission/RLS test suite (`backend/tests/test_embeddings_vector.py`, total **24/24 tests passing, 0 warnings**)
 - [ ] Run live `sentence-transformers/all-MiniLM-L6-v2` inference (blocked locally by Windows Application Control policy on `torch._C` & `regex._regex`; recommended to run backend in Docker/Linux)
 
-## Pending Tasks (Aligned with AGENTS.md)
-
 ### Phase 5 – Permission-Aware RAG Pipeline
-- [ ] Semantic search with DB-enforced organization and document permission filtering
-- [ ] Gemini API integration
-- [ ] Answers with document and page citations
-- [ ] Audit logging for chat requests
+- [x] Add Gemini & RAG settings (`GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_TIMEOUT_SECONDS`, `RAG_TOP_K`, `RAG_MAX_CONTEXT_CHARS`, `RAG_MIN_SIMILARITY`) in `config.py` and `.env.example` (version `0.5.0`)
+- [x] Add `ChatSession` & `ChatMessage` ORM models (`backend/app/models/chat.py`) and Alembic migration `e7b2d9a1c405` with composite same-tenant FKs and forced fail-closed RLS
+- [x] Add Gemini REST client & prompt-injection-guarded prompt builder (`backend/app/services/llm_service.py`) sending API key via `x-goog-api-key` header (zero extra SDK dependencies)
+- [x] Add permission-aware RAG orchestrator (`backend/app/services/rag_service.py`) sending only SQL+RLS-authorized chunks to Gemini, skipping LLM on 0 matches, persisting citations & sanitized `chat.query` audit logs
+- [x] Add chat endpoints (`backend/app/routers/chat.py`, `backend/app/schemas/chat.py`): `POST /api/v1/chat/query`, `GET /api/v1/chat/sessions`, `GET /api/v1/chat/sessions/{id}`, `DELETE /api/v1/chat/sessions/{id}` (user-private + tenant-isolated)
+- [x] Add Phase 5 test suite (`backend/tests/test_rag_pipeline.py`) — all unit & live DB/RLS tests passing
+- [x] Apply migration `e7b2d9a1c405` (round-trip verified) and run full pytest suite against live `securerag-db` (**31/31 passed, 0 warnings**)
+- [x] Audit fixes applied & tested: XML/source-tag escaping (`llm_service.py`), release DB transaction before Gemini call (`rag_service.py`), `SELECT ... FOR UPDATE` org lock for last-admin guard (`admin_service.py`), and `access_scope` escalation guard returning `403` (`document_service.py`, `documents.py`, `errors.py`)
+- [ ] Configure `GEMINI_API_KEY` in `backend/.env` and verify live end-to-end Gemini response
+
+## Pending Tasks (Aligned with AGENTS.md)
 
 ### Phase 6 – Frontend Dashboards and Chat Interface
 - [ ] Admin dashboard (users, roles, document permissions)
@@ -75,7 +80,8 @@ Phases 1, 2, 3, and 4 implemented; 24/24 backend tests (0 warnings) pass against
 - [ ] Cloud deployment (Vercel + Render)
 
 ## Known Issues / Limitations
-- **Windows Application Control blocking native ML DLLs:** On this Windows host, `import torch` (`torch._C`) and `import regex` (`regex._regex`) fail with `ImportError: DLL load failed ... An Application Control policy has blocked this file.` As a result, live local `all-MiniLM-L6-v2` inference could not be executed directly in the Windows `.venv` (though `pgvector`, HNSW indexing, and all 24/24 tests pass using deterministic 384-d unit vectors). Recommended fix: run the FastAPI backend inside a Linux Docker container (`Dockerfile` + `docker-compose.yml`), which also matches Render deployment.
+- **Windows Application Control blocking native ML DLLs & venv `.exe` shims:** On this Windows host, `import torch` (`torch._C`), `import regex` (`regex._regex`), and `.venv\Scripts\{alembic,pytest}.exe` shims are blocked by Windows Application Control policy. Use `.\.venv\Scripts\python.exe -m {alembic,pytest,uvicorn}` natively, or run the FastAPI backend inside a Linux Docker container (`Dockerfile` + `docker-compose.yml`).
+- **`GEMINI_API_KEY` not yet configured:** `/api/v1/chat/query` returns `503` cleanly when invoked with authorized chunks until `GEMINI_API_KEY` is added to `backend/.env`.
 - **Test client warning resolved:** Installing `httpx2` eliminated the prior `StarletteDeprecationWarning` (24/24 tests pass with 0 warnings).
 - **Rate limiting & token revocation:** Login rate limiting and server-side JWT revocation/refresh tokens are not yet implemented.
 - **Scanned PDFs (OCR):** Image-only PDFs with no extractable text are rejected cleanly with `400`; OCR is not yet supported.
@@ -86,11 +92,12 @@ Phases 1, 2, 3, and 4 implemented; 24/24 backend tests (0 warnings) pass against
 - **Local service note:** A separate native Windows `postgresql-x64-18` service runs on port `5432`; SecureRAG uses Docker container `securerag-db` mapped to port `5433`.
 
 ## Current Development Phase
-Phase 4 – Embeddings and Vector Database (implemented & DB/API tests passing; live model execution pending Linux Docker container or host policy resolution).
+Phase 5 – Permission-Aware RAG Pipeline (**complete & verified — 31/31 tests passing**). Ready for Phase 6.
 
 ## Next Task
-1. Decide how to run live `all-MiniLM-L6-v2` embeddings locally (recommended: containerize the FastAPI backend in Docker/Linux so PyTorch runs cleanly without Windows Application Control blocking DLLs).
-2. Start **Phase 5 – Permission-Aware RAG Pipeline** (`chat_sessions`/`chat_messages` models, Gemini API integration built on `search_authorized_chunks()`, cited answers, and chat audit logging).
+1. Commit Phase 5 + the 4 audit fixes when ready.
+2. Add `GEMINI_API_KEY` to `backend/.env` to test live Gemini responses.
+3. Proceed to **Phase 6 – Frontend Dashboards and Chat Interface** (Admin users/roles/permissions dashboard, PDF upload & sharing UI, AI chat with inline citations, and audit log viewer).
 
 ## Important Notes
 - Follow AGENTS.md instructions.

@@ -16,7 +16,7 @@ from app.schemas.document import (
 )
 from app.services.audit_service import record_audit_event
 from app.services.embedding_service import generate_embeddings
-from app.services.errors import NotFoundError, ValidationDomainError
+from app.services.errors import ForbiddenError, NotFoundError, ValidationDomainError
 from app.services.pdf_processor import (
     chunk_pages,
     extract_pdf_pages,
@@ -227,7 +227,11 @@ def update_document(
     if payload.title is not None:
         document.title = payload.title
         updated_fields.append("title")
-    if payload.access_scope is not None:
+    if payload.access_scope is not None and payload.access_scope != document.access_scope:
+        if "documents:manage_permissions" not in actor.permission_codes:
+            raise ForbiddenError(
+                "You do not have permission to change a document's access scope."
+            )
         document.access_scope = payload.access_scope
         updated_fields.append("access_scope")
 
