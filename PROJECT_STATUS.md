@@ -1,7 +1,7 @@
 # SecureRAG – Project Status
 
 ## Current Status
-Phases 1–5 implemented & verified against live PostgreSQL 18.7 + `pgvector` as `securerag_app` (**31/31 tests passing, 0 warnings, 11/11 tenant tables forced RLS**). All 4 audit fixes resolved. Ready for Phase 6 (live Gemini API call still needs `GEMINI_API_KEY`; live local PyTorch embeddings blocked by Windows Application Control).
+Phases 1–5 implemented & verified against live PostgreSQL 18.7 + `pgvector` as `securerag_app` (**31/31 tests passing, 0 warnings, 11/11 tenant tables forced RLS**) and live **Gemini API (`gemini-3.5-flash-lite`)** smoke-tested with cited `[S1]` answer. Ready for Phase 6 (live local PyTorch embeddings blocked by Windows Application Control).
 
 ## Project Information
 - Project: SecureRAG
@@ -63,7 +63,7 @@ Phases 1–5 implemented & verified against live PostgreSQL 18.7 + `pgvector` as
 - [x] Add Phase 5 test suite (`backend/tests/test_rag_pipeline.py`) — all unit & live DB/RLS tests passing
 - [x] Apply migration `e7b2d9a1c405` (round-trip verified) and run full pytest suite against live `securerag-db` (**31/31 passed, 0 warnings**)
 - [x] Audit fixes applied & tested: XML/source-tag escaping (`llm_service.py`), release DB transaction before Gemini call (`rag_service.py`), `SELECT ... FOR UPDATE` org lock for last-admin guard (`admin_service.py`), and `access_scope` escalation guard returning `403` (`document_service.py`, `documents.py`, `errors.py`)
-- [ ] Configure `GEMINI_API_KEY` in `backend/.env` and verify live end-to-end Gemini response
+- [x] Configure `GEMINI_API_KEY` in `backend/.env` and verify live end-to-end Gemini response (`gemini-3.5-flash-lite`)
 
 ## Pending Tasks (Aligned with AGENTS.md)
 
@@ -81,7 +81,6 @@ Phases 1–5 implemented & verified against live PostgreSQL 18.7 + `pgvector` as
 
 ## Known Issues / Limitations
 - **Windows Application Control blocking native ML DLLs & venv `.exe` shims:** On this Windows host, `import torch` (`torch._C`), `import regex` (`regex._regex`), and `.venv\Scripts\{alembic,pytest}.exe` shims are blocked by Windows Application Control policy. Use `.\.venv\Scripts\python.exe -m {alembic,pytest,uvicorn}` natively, or run the FastAPI backend inside a Linux Docker container (`Dockerfile` + `docker-compose.yml`).
-- **`GEMINI_API_KEY` not yet configured:** `/api/v1/chat/query` returns `503` cleanly when invoked with authorized chunks until `GEMINI_API_KEY` is added to `backend/.env`.
 - **Test client warning resolved:** Installing `httpx2` eliminated the prior `StarletteDeprecationWarning` (24/24 tests pass with 0 warnings).
 - **Rate limiting & token revocation:** Login rate limiting and server-side JWT revocation/refresh tokens are not yet implemented.
 - **Scanned PDFs (OCR):** Image-only PDFs with no extractable text are rejected cleanly with `400`; OCR is not yet supported.
@@ -95,9 +94,8 @@ Phases 1–5 implemented & verified against live PostgreSQL 18.7 + `pgvector` as
 Phase 5 – Permission-Aware RAG Pipeline (**complete & verified — 31/31 tests passing**). Ready for Phase 6.
 
 ## Next Task
-1. Commit Phase 5 + the 4 audit fixes when ready.
-2. Add `GEMINI_API_KEY` to `backend/.env` to test live Gemini responses.
-3. Proceed to **Phase 6 – Frontend Dashboards and Chat Interface** (Admin users/roles/permissions dashboard, PDF upload & sharing UI, AI chat with inline citations, and audit log viewer).
+1. Commit Phase 5 + the 4 audit fixes + `gemini-3.5-flash-lite` default model when ready.
+2. Proceed to **Phase 6 – Frontend Dashboards and Chat Interface** (Admin users/roles/permissions dashboard, PDF upload & sharing UI, AI chat with inline citations, and audit log viewer).
 
 ## Important Notes
 - Follow AGENTS.md instructions.

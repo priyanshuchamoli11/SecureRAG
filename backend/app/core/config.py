@@ -61,7 +61,7 @@ class Settings(BaseSettings):
 
     # LLM / RAG settings (Phase 5).
     gemini_api_key: str | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = 30.0
     rag_top_k: int = 5
     rag_max_context_chars: int = 12000
